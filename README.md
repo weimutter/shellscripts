@@ -1,7 +1,21 @@
 # configure_ssh.sh — 使用说明
 
 说明
-本仓库包含用于配置 SSH 端口和保持连接的脚本：[`configure_ssh.sh`](configure_ssh.sh:1)。
+本仓库包含用于 Debian 12+ / Ubuntu 的可选初始化脚本，以及少量独立的运维小工具。
+
+脚本一览
+- `setup_debian_ubuntu_optional.sh`：Debian 12+ / Ubuntu 通用交互式初始化脚本（可选执行）。
+  - 展示本机 IPv4/IPv6、IPv6 网关、IPv6 前缀（尽量从路由表推断，兼容 /64 /96 /128）及地址空间数量（理论值）
+  - 给出临时配置 IPv6 的命令示例
+  - 可选功能：swap（RAM<=8G 且大小=RAM*1，上限 8G，检查磁盘空间）、创建普通用户并写入 SSH 公钥（不改 sshd_config）、Docker（官方脚本）、nvm（最近 3 版本可选）、Miniconda、Go、Rust
+  - 用法：
+    ```bash
+    sudo -i
+    ./setup_debian_ubuntu_optional.sh
+    ```
+
+- `configure_ssh.sh`：配置 SSH 端口/keepalive/Fail2ban。用法：`bash configure_ssh.sh -p 2222 -y`
+- `ipv6_random_curl.sh`：/64 随机 IPv6 地址发起 curl 访问。用法：`sudo ./ipv6_random_curl.sh -p 2001:db8:1234:abcd -u https://example.com --count 1`
 
 功能
 - 自定义 SSH 监听端口（Port）
@@ -76,5 +90,20 @@ bash configure_ssh.sh --interval 120 --count 200 -y
 - 脚本文件：[`configure_ssh.sh`](configure_ssh.sh:1)
 - 本说明文件：[`README.md`](README.md:1)
 
+其他
+- `ipv6_random_curl.sh`：在 /64 IPv6 网段内随机生成地址，通过 `curl --interface` 发起请求；支持定时/循环调用与日志输出。
+
+systemd 定时任务（可选）
+1. 复制示例配置：`sudo cp systemd/ipv6-random-curl.env.example /etc/default/ipv6-random-curl`
+2. 编辑配置并填写 `--prefix`、`--url`、`--iface`：`sudo nano /etc/default/ipv6-random-curl`
+3. 安装并启用定时器：
+```bash
+sudo cp systemd/ipv6-random-curl.service /etc/systemd/system/
+sudo cp systemd/ipv6-random-curl.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now ipv6-random-curl.timer
+```
+4. 查看运行情况：`systemctl status ipv6-random-curl.timer` 或 `journalctl -u ipv6-random-curl.service`
+
 许可证
-本脚本按 MIT 风格使用，用户自行负责在目标主机上的安全和合规性。
+本仓库脚本按 MIT 风格使用，用户自行负责在目标主机上的安全和合规性。

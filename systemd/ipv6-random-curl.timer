@@ -1,0 +1,11 @@
+[Unit]
+Description=Run IPv6 random curl periodically
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=1min
+Unit=ipv6-random-curl.service
+
+[Install]
+WantedBy=timers.target
