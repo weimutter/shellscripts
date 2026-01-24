@@ -217,6 +217,29 @@ get_mem_gb() {
   echo $((mem_mb / 1024))
 }
 
+get_mem_mb() {
+  awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo
+}
+
+get_active_swap_total_mb() {
+  # Sum of active swap (MB). Uses /proc/swaps size (kB).
+  awk 'NR>1{sum+=$3} END{print int(sum/1024)}' /proc/swaps 2>/dev/null
+}
+
+has_non_swapfile_active_swap() {
+  # Returns 0 if there is any active swap NOT /swapfile
+  awk 'NR>1 && $1 != "/swapfile"{found=1} END{exit found?0:1}' /proc/swaps 2>/dev/null
+}
+
+remove_swapfile_fstab_entry() {
+  if grep -qE '^\s*/swapfile\s+' /etc/fstab; then
+    cp "/etc/fstab" "/etc/fstab.bak.$(date +%Y%m%d%H%M%S)"
+    grep -vE '^\s*/swapfile\s+' /etc/fstab > "/tmp/fstab.$$"
+    cat "/tmp/fstab.$$" > /etc/fstab
+    rm -f "/tmp/fstab.$$"
+  fi
+}
+
 calc_swap_mb() {
   local mem_gb swap_mb
   mem_gb="$(get_mem_gb)"
@@ -238,8 +261,9 @@ calc_swap_mb() {
 
 add_swap_if_needed() {
   local swapfile="/swapfile"
-  local swap_mb
+  local swap_mb mem_mb
   swap_mb="$(calc_swap_mb)"
+  mem_mb="$(get_mem_mb)"
 
   if [[ "$swap_mb" == "0" ]]; then
     log "RAM > 8GB, per requirement: skip swap creation."
@@ -247,15 +271,53 @@ add_swap_if_needed() {
   fi
 
   if swapon --show | awk 'NR>1{found=1} END{exit found?0:1}'; then
-    log "Swap already enabled, skip."
-    swapon --show
-    return
+    local active_swap_mb
+    active_swap_mb="$(get_active_swap_total_mb)"
+
+    if (( active_swap_mb < mem_mb )); then
+      warn "Swap (${active_swap_mb}MB) is smaller than physical RAM (${mem_mb}MB)."
+      swapon --show || true
+
+      if confirm "Remove existing swap and recreate it?"; then
+        if has_non_swapfile_active_swap; then
+          warn "Detected active swap entries not at ${swapfile}. Not touching swap automatically."
+          return
+        fi
+
+        swapoff "${swapfile}" 2>/dev/null || true
+        rm -f "${swapfile}" || true
+        remove_swapfile_fstab_entry
+      else
+        log "Keep existing swap."
+        return
+      fi
+    else
+      log "Swap already enabled (>= RAM), skip."
+      swapon --show
+      return
+    fi
   fi
 
   if [[ -f "$swapfile" ]]; then
-    warn "$swapfile exists but swap not active. Not touching it automatically."
+    warn "$swapfile exists but swap not active."
+    if confirm "Delete existing $swapfile and recreate swap?"; then
+      swapoff "${swapfile}" 2>/dev/null || true
+      rm -f "${swapfile}" || true
+      remove_swapfile_fstab_entry
+    else
+      return
+    fi
+  fi
+
+  local input_mb
+  read -r -p "Enter swap size in MB (e.g. 2048): " input_mb
+  [[ "${input_mb:-}" =~ ^[0-9]+$ ]] || die "Invalid swap size: must be an integer MB value."
+  (( input_mb > 0 )) || die "Invalid swap size: must be > 0."
+  if ! confirm "Create ${input_mb}MB swap at ${swapfile}?"; then
+    log "User cancelled swap creation."
     return
   fi
+  swap_mb="$input_mb"
 
   # Disk check: keep at least 1GB free after creating swap
   local avail_kb need_kb
