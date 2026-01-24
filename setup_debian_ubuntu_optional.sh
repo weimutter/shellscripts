@@ -32,6 +32,40 @@ require_root() {
   fi
 }
 
+default_target_user() {
+  # Best-effort default non-root target user for per-user installs.
+  # Priority:
+  #  1) SUDO_USER (if present and non-root)
+  #  2) logname (if present and non-root)
+  #  3) First "normal" user from /etc/passwd (uid>=1000, home under /home, shell not nologin/false)
+  local u=""
+
+  if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    if id "${SUDO_USER}" >/dev/null 2>&1; then
+      echo "${SUDO_USER}"
+      return 0
+    fi
+  fi
+
+  u="$(logname 2>/dev/null || true)"
+  if [[ -n "${u}" && "${u}" != "root" ]]; then
+    if id "${u}" >/dev/null 2>&1; then
+      echo "${u}"
+      return 0
+    fi
+  fi
+
+  u="$(awk -F: '($3>=1000)&&($6 ~ /^\/home\//)&&($7 !~ /(nologin|false)$/){print $1; exit}' /etc/passwd 2>/dev/null || true)"
+  if [[ -n "${u}" && "${u}" != "root" ]]; then
+    if id "${u}" >/dev/null 2>&1; then
+      echo "${u}"
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
 run_as_user() {
   # usage: run_as_user <username> <command-string>
   local user="$1"
@@ -311,8 +345,12 @@ install_docker_official() {
   systemctl enable --now docker 2>/dev/null || true
 
   local docker_user
-  read -r -p "Which user to add into docker group? (blank = current login user): " docker_user
-  docker_user="${docker_user:-$(logname 2>/dev/null || echo root)}"
+  local default_user=""
+  default_user="$(default_target_user || true)"
+  read -r -p "Which user to add into docker group? (blank = ${default_user:-<must specify>}): " docker_user
+  docker_user="${docker_user:-$default_user}"
+  [[ -n "${docker_user:-}" ]] || die "No default user detected. Please enter a non-root user to add to docker group."
+  [[ "${docker_user}" != "root" ]] || die "Refusing to target root. Please enter a non-root user."
 
   if ! id "$docker_user" >/dev/null 2>&1; then
     warn "User not found: $docker_user (skip usermod)"
@@ -333,8 +371,12 @@ install_nvm_choose_version() {
   apt_install_if_missing "curl ca-certificates python3" || die "Need curl/python3 for nvm version selection."
 
   local target_user
-  read -r -p "Install nvm for which user? (blank = current login user): " target_user
-  target_user="${target_user:-$(logname 2>/dev/null || echo root)}"
+  local default_user=""
+  default_user="$(default_target_user || true)"
+  read -r -p "Install nvm for which user? (blank = ${default_user:-<must specify>}): " target_user
+  target_user="${target_user:-$default_user}"
+  [[ -n "${target_user:-}" ]] || die "No default user detected. Please enter a non-root user for nvm install."
+  [[ "${target_user}" != "root" ]] || die "Refusing to install nvm for root by default. Please enter a non-root user."
   id "$target_user" >/dev/null 2>&1 || die "User not found: $target_user"
 
   log "Fetching latest 3 nvm tags from GitHub..."
@@ -414,8 +456,12 @@ install_miniconda() {
     echo "  echo 'export PATH=/opt/miniconda3/bin:\$PATH' > /etc/profile.d/miniconda.sh"
   else
     local target_user
-    read -r -p "Install for which user? (blank = current login user): " target_user
-    target_user="${target_user:-$(logname 2>/dev/null || echo root)}"
+    local default_user=""
+    default_user="$(default_target_user || true)"
+    read -r -p "Install for which user? (blank = ${default_user:-<must specify>}): " target_user
+    target_user="${target_user:-$default_user}"
+    [[ -n "${target_user:-}" ]] || die "No default user detected. Please enter a non-root user for Miniconda install."
+    [[ "${target_user}" != "root" ]] || die "Refusing to install Miniconda for root by default. Please enter a non-root user."
     id "$target_user" >/dev/null 2>&1 || die "User not found: $target_user"
 
     run_as_user "$target_user" "bash '$tmp' -b -p \"\$HOME/miniconda3\""
@@ -473,8 +519,12 @@ install_rust() {
   apt_install_if_missing "curl ca-certificates" || die "Need curl for rustup install."
 
   local target_user
-  read -r -p "Install Rust for which user? (blank = current login user): " target_user
-  target_user="${target_user:-$(logname 2>/dev/null || echo root)}"
+  local default_user=""
+  default_user="$(default_target_user || true)"
+  read -r -p "Install Rust for which user? (blank = ${default_user:-<must specify>}): " target_user
+  target_user="${target_user:-$default_user}"
+  [[ -n "${target_user:-}" ]] || die "No default user detected. Please enter a non-root user for Rust install."
+  [[ "${target_user}" != "root" ]] || die "Refusing to install Rust for root by default. Please enter a non-root user."
   id "$target_user" >/dev/null 2>&1 || die "User not found: $target_user"
 
   log "Installing rustup for user ${target_user}"
